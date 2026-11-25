@@ -1,0 +1,18 @@
+{
+  "name": "standard_deeper",
+  "scaler": "standard",
+  "parameters": {
+    "hidden_layer_sizes": [
+      128,
+      64,
+      32
+    ],
+    "learning_rate_init": 0.001,
+    "alpha": 0.1,
+    "batch_size": 128,
+    "max_iter": 350
+  },
+  "selection": "lowest MAE on a fixed composition-disjoint holdout inside the training partition",
+  "validation_note": "Subsequent five-fold CV is post-selection, not a nested estimate of hyperparameter-search performance. Test scores were not used for selection.",
+  "baseline_archive": "outputs\\before_ann_tuning_20261021T105730Z"
+}
