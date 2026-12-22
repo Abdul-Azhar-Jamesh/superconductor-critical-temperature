@@ -1,26 +1,28 @@
 # Predicting Superconducting Critical Temperature
 
-Predicts superconducting critical temperature (K) from elemental composition and chemical descriptors. Compares Random Forest, XGBoost and an ANN with composition-aware grouped validation and SHAP explanations, so the test set contains compositions the model has not seen.
+Predicts a material's superconducting critical temperature (in kelvin) from its elemental composition and chemical descriptors. It compares Random Forest, XGBoost and an ANN (a small neural network) using composition-aware grouped validation, so the test set contains compositions the models have not seen. SHAP is used to explain the selected model.
 
 ## Results
 
-XGBoost was selected by grouped cross-validation (MAE 5.78 K). On the held-out set: MAE 5.82 K, R2 0.912.
+Saved experiment in `outputs/composition_aware/` (21,263 rows: 17,063 train / 4,200 test, 15,164 composition groups, zero group overlap):
+
+| Model | Grouped CV MAE (K) | Held-out MAE (K) | Held-out R² |
+| --- | --- | --- | --- |
+| Random Forest | 5.81 | 5.78 | 0.908 |
+| **XGBoost (selected by CV)** | **5.78** | **5.82** | **0.912** |
+| ANN | 7.06 | 7.33 | 0.881 |
+
+XGBoost was selected because it had the lowest grouped cross-validation MAE (5.78 K), before test scores were looked at. On the held-out set its MAE was 5.82 K and R² was 0.912. Random Forest's held-out MAE (5.78 K) was slightly lower; it was not selected because selection uses CV, not test performance. Full numbers: [`model_comparison.csv`](outputs/composition_aware/model_comparison.csv) and `cv_fold_metrics.csv`.
 
 ## Tech
 
-Python, XGBoost, scikit-learn, SHAP
+Python, scikit-learn, XGBoost, SHAP, pandas, NumPy, matplotlib, seaborn, joblib.
 
----
+## Run it
 
-# Predicting superconducting critical temperature
+Download the [UCI Superconductivity Data](https://doi.org/10.24432/C53P47) by Kam Hamidieh and place the extracted `train.csv` and `unique_m.csv` directly in `data/`, keeping their original row order. The data files are not in this repo (`.gitignore` excludes `data/*.csv`).
 
-Abdul Azhar Jamesh
-
-Given the elemental composition and chemical descriptors of a material, this project predicts its superconducting critical temperature in kelvin and uses SHAP to explain the selected model. In the saved experiment, XGBoost had the lowest mean cross-validation MAE (5.78 K). Its held-out MAE was 5.82 K and its held-out R² was 0.912. See the [three-model comparison](outputs/composition_aware/model_comparison.csv).
-
-## Reproduce the experiment
-
-From the repository root, create a Python environment and install the dependencies. Download the [UCI Superconductivity Data](https://doi.org/10.24432/C53P47) by Kam Hamidieh and place the extracted `train.csv` and `unique_m.csv` directly in `data/`. The two files must retain their original row order.
+PowerShell, from the repository root:
 
 ```powershell
 python -m venv .venv
@@ -29,54 +31,73 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-`main.py` uses `src/trainer.py` to compare Random Forest, XGBoost, and ANN on superconducting critical temperature (Kelvin). The previous PyTorch ANN module and `src/preprocessor.py` are legacy and are not used by this entry point. Models are not selected on test performance.
+bash:
 
-## Evaluation
+```bash
+python3 -m venv .venv
+./.venv/bin/python -m pip install -r requirements.txt
+./.venv/bin/python -m unittest discover -s tests
+./.venv/bin/python main.py
+```
 
-- Both CSV files are required. Their row counts and target alignment are checked.
-- Element counts from `unique_m.csv` are normalized to fractions and rounded to eight decimal places. Proportional compositions belong to the same group. Groups sharing identical descriptor vectors are also connected, so neither repeated compositions nor identical feature rows cross partitions.
-- A fixed-seed group shuffle reserves 20% of groups for testing; the percentage of rows may differ. Five-fold GroupKFold is applied only to the remaining training groups.
-- Median imputation and min-max scaling are fitted inside each fold through a scikit-learn Pipeline. The dataset currently has no missing cells; median imputation provides a simple fallback.
-- The model with lowest mean grouped CV MAE is selected before test evaluation. All three candidates are evaluated on the same test set for reporting. No test data is used for early stopping or fitting.
-- Duplicate observations are retained because identical compositions may have different measured targets. Metrics weight observations equally. These splits evaluate unseen compositions, not necessarily unseen chemical families.
+`main.py` runs `src/trainer.py`: it loads the data, builds composition groups, runs 5-fold grouped CV for all three models, selects by CV MAE, evaluates on the held-out set, saves plots/CSVs to `outputs/composition_aware/` and fitted pipelines to `saved_models/composition_aware/` (created by the run; not committed). Numerical-library threads are capped at 2.
+
+Optional: `tune_ann.py` runs a small ANN search (4 candidates: the original plus three standardized variants) on a validation holdout inside the training partition only, writes the winner to `ann_config.json`, then reruns the full evaluation. The current `ann_config.json` is `standard_deeper` — hidden layers (128, 64, 32), standard scaling, max 350 epochs — and `main.py` loads it when present. Without it, the ANN default is (128, 64) with min-max scaling and max 200 epochs.
+
+## How evaluation works
+
+- Both CSVs are required; row counts and target alignment are checked.
+- Element counts from `unique_m.csv` are normalised to fractions (rounded to 8 decimal places). Proportional compositions share a group, and groups with identical descriptor vectors are merged, so neither repeated compositions nor identical feature rows cross partitions.
+- A fixed-seed (42) group shuffle reserves 20% of groups for testing; the row percentage may differ. Five-fold GroupKFold runs only on the remaining training groups.
+- Median imputation and scaling are fitted inside each fold through a scikit-learn Pipeline (min-max for the tree models; the ANN scaler comes from `ann_config.json`). The dataset currently has no missing cells; median imputation is a fallback.
+- The model with the lowest mean grouped CV MAE is selected before test evaluation. All three are then scored on the same test set for reporting. No test data is used for fitting or early stopping.
+- ANN epoch count is chosen on an inner 10% group holdout (patience 20), then the network is refit on all supplied training rows for that fixed epoch count.
+- Duplicate observations are kept, because identical compositions can have different measured targets; metrics weight rows equally. This tests unseen compositions, not necessarily unseen chemical families.
 
 ## Outputs
 
-New results are in `outputs/composition_aware/`; previous outputs are preserved.
+In `outputs/composition_aware/`:
 
-- `model_comparison.csv`, `cv_fold_metrics.csv`: aggregate and per-fold scores.
-- `split_assignments.csv`: original row IDs, groups, test/train assignments, and validation fold IDs (test rows use -1).
-- Model-specific prediction CSVs: held-out predictions and targets.
-- Correlation heatmap and importance CSV: computed on training data only.
-- Model comparison chart.
-- SHAP importance bar, beeswarm, and single-prediction waterfall plots.
-- `shap_feature_importance.csv`, `shap_vs_correlation.csv`, `shap_values.csv`, `shap_predictions.csv`.
-- `run_metadata.json`: selected model, versions, split definition, and explanation validation.
+- `model_comparison.csv`, `cv_fold_metrics.csv` — aggregate and per-fold scores.
+- `split_assignments.csv` — row IDs, groups, train/test assignment, validation fold (test rows use -1).
+- `Random_Forest_predictions.csv`, `XGBoost_predictions.csv`, `ANN_predictions.csv` — held-out predictions.
+- `01_correlation_heatmap.png`, `01b_full_correlation_matrix.*` (81 features + target, training rows only), `correlation_feature_importance.csv`.
+- `02_model_comparison.png` — test MAE/RMSE chart.
+- SHAP plots `03`–`05` (focused, top 15) and `03b`–`05b` (all 81 features, PNG + PDF), plus `shap_feature_importance.csv`, `shap_vs_correlation.csv`, `shap_values.csv`, `shap_predictions.csv`.
+- `ann_training_assignments.csv`, `ann_tuning_results.csv`, `ann_tuning_assignments.csv` — ANN inner-split and tuning records.
+- `run_metadata.json` — selected model, versions, split definition, SHAP additivity check.
 
-SHAP explains up to 200 reproducibly sampled held-out rows for the CV-selected model. For tree models, training path counts define the reference distribution; ANN uses a sampled training background. Additivity is checked against pipeline predictions. Plots display original feature units; contributions and base predictions are in Kelvin. Importance summarizes the sampled test rows. Correlated descriptors can share or redistribute attribution; explanations do not establish physical causation.
+SHAP explains up to 200 reproducibly sampled held-out rows for the CV-selected model. For tree models the reference is training tree path counts; if the ANN were selected it would use permutation SHAP with a 50-row training background. Additivity is checked against pipeline predictions. Contributions are in kelvin. Correlated descriptors can share attribution; SHAP explains the model, not physical causation.
 
-Complete pipelines are saved under `saved_models/composition_aware/`. Load with joblib and call `predict` on raw descriptor columns in the original training order. These models do not use the old standalone preprocessor artifact. Formula-to-descriptor approximation in the legacy data loader is not part of the validated workflow.
+Fitted pipelines are saved by a run under `saved_models/composition_aware/`; load with joblib and call `predict` on raw descriptor columns in the original training order.
 
-## Verification
+## Tests
 
-```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+4 tests in `tests/test_validation.py`: proportional-composition and identical-descriptor grouping, preprocessing isolation from held-out extrema, ANN inner-split exclusion/refit, and tuned-ANN scaling/parameters. A full run also asserts zero group overlap in every split and validates SHAP additivity.
+
+## Project structure
+
+```
+main.py               Entry point: run the full experiment
+tune_ann.py           Optional ANN search; writes ann_config.json, reruns main
+ann_config.json       Selected ANN configuration loaded by main.py
+requirements.txt      Dependencies (minimum versions)
+data/                 You add train.csv + unique_m.csv here (not committed)
+src/
+  trainer.py          Grouping, pipelines, CV, selection, SHAP, outputs
+  correlation_analyzer.py  Correlation heatmap / full matrix (used by trainer)
+  shap_plots.py       Full-feature SHAP plot export (used by trainer)
+  legacy/             data_loader.py, preprocessor.py — earlier approach,
+                      not used by main.py or tune_ann.py
+tests/                test_validation.py (4 tests)
+outputs/composition_aware/  Saved results: CSVs, plots, run_metadata.json
+saved_models/         Fitted pipelines, created by a run (gitignored)
 ```
 
-Tests cover proportional composition grouping, identical-descriptor grouping, and preprocessing isolation from held-out extrema. A full run additionally asserts zero group overlap in every split and validates SHAP additivity.
+## Limitations
 
-## ANN benchmark
-
-ANN uses sklearn MLPRegressor with two hidden layers (128, 64). Within each outer training fold, a separate 10% group holdout selects the epoch count by validation MSE (maximum 200 epochs, patience 20). Its imputer/scaler learn only from inner training rows. A fresh network and preprocessing pipeline are then fitted on the complete outer training fold for that fixed epoch count. Final fitting repeats this procedure using only the outer training partition. The outer validation folds and final test set do not guide early stopping. `ann_training_assignments.csv` records every inner split and selected epoch count. ANN is eligible for CV-based model selection; if selected, SHAP uses permutation explanations with a 50-row training background.
-
-## ANN tuning
-
-Run `.\.venv\Scripts\python.exe tune_ann.py` for a small four-candidate search: original ANN plus standardized, regularized, wider, and deeper alternatives. The search uses a fixed composition-disjoint validation holdout drawn from the training partition only. Each candidate has its own inner group holdout for epoch selection. Candidate selection uses validation MAE, never test scores. The original results and ANN artifact are archived before tuning.
-
-The chosen configuration is saved to `ann_config.json`, which `main.py` loads on future runs. `ann_tuning_results.csv` and `ann_tuning_assignments.csv` record the search. After selection, the full three-model evaluation runs again on the original splits. Its CV scores are post-selection diagnostics, not an unbiased nested estimate of the tuning procedure. The existing test set has already been reported in earlier experiments; repeated reporting should not be presented as a new untouched external validation.
-
-ANN feature scaling is selected by configuration; tree models retain min-max scaling. The configured maximum epochs may exceed the original 200; inner early stopping still uses patience 20. The tuning runner caps numerical-library threads at two to avoid CPU oversubscription.
-
-The full 82-by-82 correlation matrix is exported as `01b_full_correlation_matrix.png`, `.pdf`, and `.csv` alongside the focused heatmap. It uses training rows only, retains full feature names, and shows both halves. Cell numbers are available in the CSV to avoid overcrowding the figure.
-
-Full-feature SHAP bar, beeswarm, and waterfall plots are also saved as `03b_shap_mean_bar_all_features`, `04b_shap_beeswarm_all_features`, and `05b_shap_waterfall_all_features` in PNG and PDF formats. They display all 81 features from the same explanation sample and selected model as the focused plots; the waterfall explains the first sampled prediction.
+- Composition-disjoint splits do not guarantee unseen chemical families.
+- The ANN was tuned on a holdout inside the training partition, so the reported CV scores after tuning are post-selection diagnostics, not an unbiased nested estimate. The test set has been reported in earlier experiments; it is not a fresh untouched external validation.
+- SHAP importance summarises a 200-row sample of the test set and does not establish causation.
+- `requirements.txt` sets minimum versions only; the saved run used scikit-learn 1.8.0, XGBoost 3.4.1 and SHAP 0.52.0 (see `run_metadata.json`), so exact reproduction needs those versions.
+- No formula-to-prediction path is part of the validated workflow; the formula helpers in `src/legacy/data_loader.py` are from the earlier approach.
