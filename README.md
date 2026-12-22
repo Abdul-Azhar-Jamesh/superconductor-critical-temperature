@@ -1,3 +1,17 @@
+# Predicting Superconducting Critical Temperature
+
+Predicts superconducting critical temperature (K) from elemental composition and chemical descriptors. Compares Random Forest, XGBoost and an ANN with composition-aware grouped validation and SHAP explanations, so the test set contains compositions the model has not seen.
+
+## Results
+
+XGBoost was selected by grouped cross-validation (MAE 5.78 K). On the held-out set: MAE 5.82 K, R2 0.912.
+
+## Tech
+
+Python, XGBoost, scikit-learn, SHAP
+
+---
+
 # Predicting superconducting critical temperature
 
 Abdul Azhar Jamesh
